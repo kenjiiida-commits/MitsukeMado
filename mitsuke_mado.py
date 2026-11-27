@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.1.0
+みつけ窓 (Mitsuke-mado) v0.2.0
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -29,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
@@ -65,7 +65,8 @@ def installed_state():
 
 
 def is_installed(app, state):
-    return app["pkg"] in state.get(app["kind"], set())
+    kind = "apt" if app["kind"] == "github" else app["kind"]
+    return app["pkg"] in state.get(kind, set())
 
 
 def desktop_file(app):
@@ -73,7 +74,7 @@ def desktop_file(app):
     kind, pkg = app["kind"], app["pkg"]
     want = app.get("desktop")
     cands = []
-    if kind == "apt":
+    if kind in ("apt", "github"):
         for line in run(["dpkg", "-L", pkg]).splitlines():
             if line.startswith("/usr/share/applications/") and \
                     line.endswith(".desktop"):
@@ -165,6 +166,59 @@ AFTER = {"mozc_input": mozc_input}
 
 
 # ----------------------------------------------------- 命令（台本）づくり
+# GitHub の最新リリースから DEB を取ってくる（引数: リポジトリ パッケージ名 保存先）
+GITHUB_FETCH = r"""
+import json, re, sys, urllib.request, urllib.error
+repo, pkg, dest = sys.argv[1:4]
+UA = {"User-Agent": "mitsuke-mado"}
+pat = re.compile(re.escape(pkg) + r"_[^/]*_(all|amd64)\.deb$")
+
+def save(url):
+    print("download:", url)
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=120) as r, \
+            open(dest + "/" + url.rsplit("/", 1)[1], "wb") as f:
+        f.write(r.read())
+
+def by_api():
+    req = urllib.request.Request(
+        "https://api.github.com/repos/%s/releases/latest" % repo, headers=UA)
+    rel = json.load(urllib.request.urlopen(req, timeout=30))
+    return [a["browser_download_url"] for a in rel.get("assets", [])
+            if pat.match(a["name"])]
+
+def by_page():
+    # API の回数制限にかかったとき: 最新版のページからタグ名を調べて推測する
+    req = urllib.request.Request(
+        "https://github.com/%s/releases/latest" % repo, headers=UA)
+    tag = urllib.request.urlopen(req, timeout=30).geturl().rsplit("/", 1)[1]
+    if tag == "releases":
+        return []
+    ver = tag[1:] if tag[:1] in "vV" else tag
+    base = "https://github.com/%s/releases/download/%s/" % (repo, tag)
+    return [base + "%s_%s_%s.deb" % (pkg, ver, arch) for arch in ("all", "amd64")]
+
+try:
+    try:
+        urls = by_api()
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+        urls = by_page()
+    for u in urls:
+        try:
+            save(u)
+            sys.exit(0)
+        except urllib.error.HTTPError:
+            continue
+    print("##NODEB"); sys.exit(1)
+except urllib.error.HTTPError as e:
+    print("##NODEB", e); sys.exit(1)
+except urllib.error.URLError as e:
+    print("Could not resolve:", e); sys.exit(1)
+"""
+
+
 def job_script(action, app):
     """root で実行する台本。最後に ##RESULT ok / ng を出す。"""
     q = shlex.quote
@@ -176,7 +230,13 @@ def job_script(action, app):
                 lines.append("echo ttf-mscorefonts-installer "
                              "msttcorefonts/accepted-mscorefonts-eula select true"
                              " | debconf-set-selections")
-            lines += ["apt-get update || true", f"apt-get install -y {pkg}"]
+            pkgs = " ".join(q(x) for x in [app["pkg"]] + app.get("extra", []))
+            lines += ["apt-get update || true", f"apt-get install -y {pkgs}"]
+        elif kind == "github":
+            lines += ['d=$(mktemp -d)', 'chmod 755 "$d"',
+                      f'python3 -c {q(GITHUB_FETCH)} {q(app["repo"])} {pkg} "$d"',
+                      "apt-get update || true",
+                      'apt-get install -y "$d"/*.deb']
         elif kind == "snap":
             lines.append(f"snap install {pkg}" +
                          (" --classic" if app.get("classic") else ""))
@@ -186,7 +246,7 @@ def job_script(action, app):
                       f"flatpak remote-add --if-not-exists flathub {FLATHUB}",
                       f"flatpak install -y --noninteractive flathub {pkg}"]
     else:
-        if kind == "apt":
+        if kind in ("apt", "github"):
             lines.append(f"apt-get remove -y {pkg}")
         elif kind == "snap":
             lines.append(f"snap remove {pkg}")
@@ -203,6 +263,10 @@ def job_script(action, app):
 
 # ------------------------------------------------- エラーをやさしい言葉に
 ERROR_RULES = [
+    (r"##NODEB",
+     "配布ファイル（DEB）が見つかりませんでした。",
+     "作者がまだ公開していないか、公開の準備中の可能性があります。"
+     "GitHub のページを確かめてください。"),
     (r"Temporary failure resolving|Could not resolve|Network is unreachable|"
      r"cannot communicate with server|dial tcp|no such host|"
      r"Failed to fetch|Unable to connect",
@@ -280,6 +344,11 @@ class AppCard(QFrame):
             w.setStyleSheet("color: palette(dark);")
             w.setWordWrap(True)
             v.addWidget(w)
+        if app["kind"] == "github":
+            gh = QLabel(f"🧩 作者が GitHub で公開している自作ソフトです（{app['repo']}）")
+            gh.setStyleSheet("color: palette(dark);")
+            gh.setWordWrap(True)
+            v.addWidget(gh)
         self.status = QLabel()
         self.status.setWordWrap(True)
         v.addWidget(self.status)
