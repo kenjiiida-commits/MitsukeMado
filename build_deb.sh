@@ -1,11 +1,11 @@
 #!/bin/bash
 # みつけ窓 の DEB パッケージを作る
 #   使い方:  bash build_deb.sh
-#   できたら: sudo apt install ./mitsuke-mado_0.3.1_all.deb
+#   できたら: sudo apt install ./mitsuke-mado_0.3.2_all.deb
 set -e
 cd "$(dirname "$0")"
 
-VER=0.3.1
+VER=0.3.2
 PKG=mitsuke-mado
 ROOT=build/${PKG}_${VER}_all
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.3.1
+みつけ窓 (Mitsuke-mado) v0.3.2
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
@@ -535,40 +535,50 @@ def info_snap(pkg):
 
 def info_flatpak(appid):
     """Flathub に聞く。説明が読めない言葉なら、パソコンの中の Flathub の一覧も見る。"""
-    best = {}
-    for loc in ("ja", "en"):
+    best, errors = {}, []
+    base = "https://flathub.org/api/v2/appstream/" + urllib.parse.quote(appid)
+    # 日本語 → 英語 → 言語の指定なし の順に試す（どれかが失敗しても次へ）
+    for url in (base + "?locale=ja", base + "?locale=en", base):
         try:
-            d = json.loads(http_get(
-                "https://flathub.org/api/v2/appstream/" +
-                urllib.parse.quote(appid) + "?locale=" + loc))
-        except Exception:
-            break
+            d = json.loads(http_get(url)) or {}
+        except Exception as e:
+            errors.append(f"{url.rsplit('?', 1)[-1] if '?' in url else 'no-locale'}: {e}")
+            continue
+        if not isinstance(d, dict):
+            continue
         shots = []
         for sc in d.get("screenshots") or []:
             cands = []
-            for size, url in (sc.get("sizes") or {}).items():
+            for size, u in ((sc or {}).get("sizes") or {}).items():
                 try:
-                    cands.append((int(size.split("x")[0]), url))
+                    cands.append((int(str(size).split("x")[0]), u))
                 except ValueError:
                     pass
             u = pick_size(cands)
             if u:
                 shots.append(u)
-        best = {"summary": d.get("summary", ""),
-                "description": d.get("description", ""),
-                "homepage": (d.get("urls") or {}).get("homepage", ""),
+        info = {"summary": d.get("summary") or "",
+                "description": d.get("description") or "",
+                "homepage": (d.get("urls") or {}).get("homepage") or "",
                 "shots": shots}
-        if readable(best["summary"] + best["description"]):
-            return best
-    local = info_flatpak_local(appid)
-    if best:
-        # 画面写真は Flathub のもの、説明は読めるほうを使う
-        if local and readable(local.get("summary", "") + local.get("description", "")):
-            best.update(summary=local["summary"], description=local["description"])
-        else:
-            best.update(summary="", description="")
-        return best
-    return local
+        if not best.get("shots"):
+            best = dict(info, summary="", description="")
+        if (info["summary"] or info["description"]) and \
+                readable(info["summary"] + info["description"]):
+            info["shots"] = info["shots"] or best.get("shots", [])
+            return info
+    local = {}
+    try:
+        local = info_flatpak_local(appid)
+    except Exception:
+        pass
+    if local and readable(local.get("summary", "") + local.get("description", "")):
+        if best.get("shots") and not local.get("shots"):
+            local["shots"] = best["shots"]
+        return local
+    if not best and errors:
+        best = {"error": "Flathub から情報を取れませんでした（" + " / ".join(errors) + "）"}
+    return best
 
 
 def info_flatpak_local(appid):
@@ -900,7 +910,8 @@ class DetailDialog(QDialog):
         self.shots = info.get("shots") or []
         if not self.shots:
             self.pic.setText("画面写真は見つかりませんでした。\n"
-                             "（インターネットにつながっていないときも、こうなります）")
+                             "（インターネットにつながっていないときも、こうなります）" +
+                             ("\n\n" + info["error"] if info.get("error") else ""))
         else:
             self.pic.setText("画面写真を読み込んでいます…")
             self.update_nav()
