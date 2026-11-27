@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.3.0
+みつけ窓 (Mitsuke-mado) v0.3.1
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
@@ -438,6 +438,22 @@ def localized(d, lang="ja"):
     return d or ""
 
 
+def readable(text):
+    """日本語か英語など（ラテン文字）で書かれているか。"""
+    text = re.sub(r"<[^>]+>", "", text or "")
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return True
+    good = sum(1 for c in letters
+               if ord(c) < 0x250 or 0x3000 <= ord(c) <= 0x9FFF
+               or 0xFF00 <= ord(c) <= 0xFFEF)
+    return good / len(letters) >= 0.7
+
+
+def has_japanese(text):
+    return bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", text or ""))
+
+
 def info_apt(pkg):
     """Ubuntu のソフト情報（DEP-11）から探す。"""
     import gzip
@@ -518,14 +534,19 @@ def info_snap(pkg):
 
 
 def info_flatpak(appid):
-    """Flathub に聞く。だめなら、パソコンの中の Flathub の一覧から探す。"""
-    try:
-        d = json.loads(http_get(
-            "https://flathub.org/api/v2/appstream/" + urllib.parse.quote(appid)))
+    """Flathub に聞く。説明が読めない言葉なら、パソコンの中の Flathub の一覧も見る。"""
+    best = {}
+    for loc in ("ja", "en"):
+        try:
+            d = json.loads(http_get(
+                "https://flathub.org/api/v2/appstream/" +
+                urllib.parse.quote(appid) + "?locale=" + loc))
+        except Exception:
+            break
         shots = []
-        for s in d.get("screenshots") or []:
+        for sc in d.get("screenshots") or []:
             cands = []
-            for size, url in (s.get("sizes") or {}).items():
+            for size, url in (sc.get("sizes") or {}).items():
                 try:
                     cands.append((int(size.split("x")[0]), url))
                 except ValueError:
@@ -533,12 +554,24 @@ def info_flatpak(appid):
             u = pick_size(cands)
             if u:
                 shots.append(u)
-        return {"summary": d.get("summary", ""),
+        best = {"summary": d.get("summary", ""),
                 "description": d.get("description", ""),
                 "homepage": (d.get("urls") or {}).get("homepage", ""),
                 "shots": shots}
-    except Exception:
-        pass
+        if readable(best["summary"] + best["description"]):
+            return best
+    local = info_flatpak_local(appid)
+    if best:
+        # 画面写真は Flathub のもの、説明は読めるほうを使う
+        if local and readable(local.get("summary", "") + local.get("description", "")):
+            best.update(summary=local["summary"], description=local["description"])
+        else:
+            best.update(summary="", description="")
+        return best
+    return local
+
+
+def info_flatpak_local(appid):
     import gzip
     import xml.etree.ElementTree as ET
     for path in FLATPAK_APPSTREAM:
@@ -559,14 +592,21 @@ def info_flatpak(appid):
                         u = pick_size(cands)
                         if u:
                             shots.append(u)
-                    desc = el.find("description")
+                    LANG = "{http://www.w3.org/XML/1998/namespace}lang"
+
+                    def pick(tag):
+                        found = {x.get(LANG, ""): x for x in el.findall(tag)}
+                        return found.get("ja") or found.get("")
+                    desc = pick("description")
                     desc = "".join(ET.tostring(x, encoding="unicode")
                                    for x in desc) if desc is not None else ""
+                    summ = pick("summary")
+                    summ = (summ.text or "") if summ is not None else ""
                     hp = ""
                     for u in el.iter("url"):
                         if u.get("type") == "homepage":
                             hp = (u.text or "").strip()
-                    return {"summary": el.findtext("summary") or "",
+                    return {"summary": summ,
                             "description": desc, "homepage": hp, "shots": shots}
         except Exception:
             continue
@@ -628,6 +668,7 @@ KIND_LABEL = {"apt": "Ubuntu 公式", "snap": "Snap Store",
 
 
 # ====================================================================== 画面
+SUB_COLOR = "#5f6368"   # 補足の文字（白でも黒っぽい背景でも読める濃さ）
 ORDER = {"かんたん": 0, "ふつう": 1, "上級者向け": 2}
 BTN_GREEN = ("QPushButton { background: #2e7d32; color: white; font-weight: bold;"
              " padding: 6px 18px; border-radius: 6px; }"
@@ -673,12 +714,12 @@ class AppCard(QFrame):
         v.addWidget(desc)
         if app.get("windows"):
             w = QLabel("🪟 Windows の " + "・".join(app["windows"]) + " の代わりに")
-            w.setStyleSheet("color: palette(dark);")
+            w.setStyleSheet(f"color: {SUB_COLOR};")
             w.setWordWrap(True)
             v.addWidget(w)
         if app["kind"] == "github":
             gh = QLabel(f"🧩 作者が GitHub で公開している自作ソフトです（{app['repo']}）")
-            gh.setStyleSheet("color: palette(dark);")
+            gh.setStyleSheet(f"color: {SUB_COLOR};")
             gh.setWordWrap(True)
             v.addWidget(gh)
         self.status = QLabel()
@@ -716,7 +757,7 @@ class AppCard(QFrame):
         self.btn_fav.setText("★ お気に入り" if fav else "☆ お気に入りに入れる")
         self.btn_fav.setStyleSheet("QPushButton { color: %s; border: none;"
                                    " padding: 2px 6px; }" %
-                                   ("#ef6c00" if fav else "palette(dark)"))
+                                   ("#ef6c00" if fav else SUB_COLOR))
         inst = is_installed(app, win.state)
         path = desktop_file(app) if inst else ""
         self.icon.setPixmap(make_icon(app, path))
@@ -789,7 +830,7 @@ class DetailDialog(QDialog):
 
         src = QLabel(f"入手先：{KIND_LABEL.get(app['kind'], app['kind'])}"
                      f"（{html.escape(app.get('repo') or app['pkg'])}）")
-        src.setStyleSheet("color: palette(dark);")
+        src.setStyleSheet(f"color: {SUB_COLOR};")
         v.addWidget(src)
 
         # 画面写真
@@ -848,7 +889,7 @@ class DetailDialog(QDialog):
         if info.get("summary"):
             parts.append(f"<p><b>{html.escape(info['summary'])}</b></p>")
         if info.get("description"):
-            if self.app["kind"] != "apt" or not info.get("lang_ja"):
+            if not has_japanese(info["description"]):
                 parts.append("<p style='color:gray'>（作者による説明です。"
                              "英語のことがあります）</p>")
             parts.append(info["description"])
