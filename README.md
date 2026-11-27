@@ -17,6 +17,7 @@ Ubuntu を使い始めたばかりの人のための、ソフト探し・イン�
 
 ## 更新履歴
 
+- **0.2.1**：みつけ窓専用のアイコンにしました（よみがえり窓と同じアイコンだったため）
 - **0.2.0**：ソフトを 48 本から 176 本に、目的を 14 から 21 に増やしました（作曲・スキャン・ファイル・暮らし・地図と星空・図面と設計・自作ソフト）。作者の自作ソフトを GitHub の最新版から入れられるようにしました。Anki が Ubuntu 26.04 の公式から無くなったため Flathub 版に切り替えました。
 - **0.1.0**：最初の版
 
@@ -25,7 +26,7 @@ Ubuntu を使い始めたばかりの人のための、ソフト探し・イン�
 [Releases](https://github.com/kenjiiida-commits/MitsukeMado/releases) から `mitsuke-mado_*_all.deb` をダウンロードして、次のコマンドを実行します。
 
 ```
-sudo apt install ./mitsuke-mado_0.2.0_all.deb
+sudo apt install ./mitsuke-mado_0.2.1_all.deb
 ```
 
 インストールすると、アプリの一覧に「みつけ窓」が表示されます。

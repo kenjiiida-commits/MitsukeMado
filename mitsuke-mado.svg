@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb74d"/>
+      <stop offset="1" stop-color="#f57c00"/>
+    </linearGradient>
+    <linearGradient id="lens" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e3f2fd"/>
+      <stop offset="1" stop-color="#90caf9"/>
+    </linearGradient>
+  </defs>
+  <!-- 背景 -->
+  <rect x="6" y="6" width="116" height="116" rx="26" fill="url(#bg)"/>
+  <!-- 窓 -->
+  <rect x="20" y="24" width="72" height="60" rx="8" fill="#ffffff"/>
+  <rect x="20" y="24" width="72" height="14" rx="8" fill="#5d4037"/>
+  <rect x="20" y="31" width="72" height="7" fill="#5d4037"/>
+  <circle cx="29" cy="31" r="2.6" fill="#ffcc80"/>
+  <circle cx="37" cy="31" r="2.6" fill="#ffcc80"/>
+  <!-- 窓の中のアプリ（四角） -->
+  <rect x="28" y="45" width="14" height="14" rx="3" fill="#66bb6a"/>
+  <rect x="47" y="45" width="14" height="14" rx="3" fill="#42a5f5"/>
+  <rect x="28" y="64" width="14" height="14" rx="3" fill="#ec407a"/>
+  <!-- 虫めがね -->
+  <line x1="88" y1="90" x2="106" y2="108" stroke="#5d4037" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="74" cy="76" r="22" fill="url(#lens)" stroke="#5d4037" stroke-width="7"/>
+  <path d="M62 70 a13 13 0 0 1 10 -9" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round"/>
+  <!-- きらり -->
+  <path d="M104 18 l3 8 l8 3 l-8 3 l-3 8 l-3 -8 l-8 -3 l8 -3 z" fill="#fffde7"/>
+</svg>

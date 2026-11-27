@@ -1,19 +1,21 @@
 #!/bin/bash
 # みつけ窓 の DEB パッケージを作る
 #   使い方:  bash build_deb.sh
-#   できたら: sudo apt install ./mitsuke-mado_0.2.0_all.deb
+#   できたら: sudo apt install ./mitsuke-mado_0.2.1_all.deb
 set -e
 cd "$(dirname "$0")"
 
-VER=0.2.0
+VER=0.2.1
 PKG=mitsuke-mado
 ROOT=build/${PKG}_${VER}_all
 
 rm -rf build
 mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/$PKG" "$ROOT/usr/bin" \
-         "$ROOT/usr/share/applications" "$ROOT/usr/share/doc/$PKG"
+         "$ROOT/usr/share/applications" "$ROOT/usr/share/doc/$PKG" \
+         "$ROOT/usr/share/icons/hicolor/scalable/apps"
 
-install -m 644 mitsuke_mado.py catalog.json "$ROOT/usr/lib/$PKG/"
+install -m 644 mitsuke_mado.py catalog.json mitsuke-mado.svg "$ROOT/usr/lib/$PKG/"
+install -m 644 mitsuke-mado.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/$PKG.svg"
 install -m 644 LICENSE "$ROOT/usr/share/doc/$PKG/copyright"
 
 cat > "$ROOT/usr/bin/$PKG" <<'EOF'
@@ -30,7 +32,7 @@ Name[ja]=みつけ窓
 Comment=Find and install apps easily for Ubuntu beginners
 Comment[ja]=やりたいことからソフトを見つけて、ボタン1つで入れる
 Exec=mitsuke-mado
-Icon=system-software-install
+Icon=mitsuke-mado
 Terminal=false
 Categories=System;Settings;PackageManager;
 Keywords=install;software;app;store;ソフト;インストール;アプリ;
