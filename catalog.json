@@ -23,6 +23,16 @@
     {"id": "dev", "icon": "💻", "label": "プログラミングをしたい"},
     {"id": "own", "icon": "🧩", "label": "作者の自作ソフト（〜窓シリーズ）"}
   ],
+  "sets": [
+    {"id": "starter", "icon": "🌱", "label": "はじめての Ubuntu セット", "desc": "Ubuntu を入れたらまず入れておきたい基本のソフトです。動画が再生できない・日本語が打ちにくい・ZIP が開けない、などの困りごとをまとめて解決します。", "apps": ["動画・音楽コーデック", "VLC", "Mozc（日本語入力）", "BIZ UD ゴシック", "BIZ UD 明朝", "IPAex フォント", "アーカイブマネージャー", "Flameshot", "時計"]},
+    {"id": "study", "icon": "📚", "label": "資格試験の勉強セット", "desc": "暗記カード、PDF への書き込み、集中タイマー、メモなど、試験勉強に役立つソフトです。", "apps": ["Anki", "Xournal++", "Okular", "PDF Arranger", "Solanum", "Joplin", "VYM", "時計"]},
+    {"id": "office", "icon": "💼", "label": "在宅ワーク・事務セット", "desc": "文書・表計算、メール、ビデオ会議、予定とやることの管理がそろいます。", "apps": ["ONLYOFFICE", "Thunderbird", "Zoom", "カレンダー", "Endeavour", "PDF Arranger", "ドキュメントスキャナー", "KeePassXC"]},
+    {"id": "media", "icon": "🎬", "label": "写真・動画づくりセット", "desc": "写真の整理と加工、動画の編集、画面の録画までできます。", "apps": ["gThumb", "Pinta", "GIMP", "OpenShot", "HandBrake", "Kooha", "Audacity"]},
+    {"id": "games", "icon": "🎮", "label": "気軽に遊べるゲームセット", "desc": "ちょっとした息抜きにぴったりの、かんたんなゲームの詰め合わせです。", "apps": ["ソリティア", "マインスイーパー", "数独", "リバーシ", "2048", "Quadrapassel", "上海（麻雀牌）", "SuperTuxKart"]},
+    {"id": "care", "icon": "🛡️", "label": "安心メンテナンスセット", "desc": "調子が悪くなったときに戻せる記録、ファイルのバックアップ、容量の確認など、パソコンを長く安心して使うためのソフトです。", "apps": ["Timeshift", "Déjà Dup バックアップ", "Mission Center", "ディスク使用量アナライザー", "BleachBit", "ディスク"]},
+    {"id": "kids", "icon": "🧒", "label": "家族・子ども向けセット", "desc": "遊びながら学べるソフトと、やさしいお絵描き・タイピング練習です。", "apps": ["GCompris", "KGeography", "Kalzium", "Stellarium", "Drawing", "Klavaro", "SuperTux"]},
+    {"id": "own", "icon": "🧩", "label": "〜窓シリーズ 全部入りセット", "desc": "作者が作った自作ソフトをまとめて入れます。", "apps": ["そらみ窓", "TOPOMIRU（トポミル）", "ながめ窓", "つむぎ窓", "PYAMP", "極み窓", "UltraCopy", "くみ窓", "よみがえり窓", "アーケード棚"]}
+  ],
   "apps": [
     {"name": "VLC", "kind": "snap", "pkg": "vlc", "level": "かんたん", "purposes": ["video_watch"], "windows": ["Windows Media Player"], "desc": "ほとんどの動画・音楽ファイルを再生できる、定番のプレーヤーです。DVD も見られます。", "keywords": "動画 再生 映画 プレーヤー mp4 dvd"},
     {"name": "動画・音楽コーデック", "kind": "apt", "pkg": "ubuntu-restricted-extras", "level": "かんたん", "purposes": ["video_watch"], "windows": [], "desc": "MP3 や MP4 を再生するための部品です。画面のあるソフトではありません。Microsoft フォントの利用規約に同意したものとして入れます。", "keywords": "コーデック mp3 mp4 再生できない", "nolaunch": true},
