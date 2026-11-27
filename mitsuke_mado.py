@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.3.2
+みつけ窓 (Mitsuke-mado) v0.3.3
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.3.3"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
@@ -533,6 +533,60 @@ def info_snap(pkg):
             "homepage": r.get("website") or r.get("contact", ""), "shots": shots}
 
 
+def text_of(v):
+    """文字のはずのところに、文字以外が来ても困らないようにする。"""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, dict):
+        return localized(v)
+    return ""
+
+
+def flathub_shots(screenshots):
+    """Flathub の画面写真の一覧から、表示に向いた大きさの URL を集める。
+    sizes は {"624x351": url} の形のときと、[{...}, ...] の形のときがある。"""
+    def width_of(size, item=None):
+        if isinstance(item, dict):
+            for k in ("width", "w"):
+                try:
+                    return int(item[k])
+                except (KeyError, TypeError, ValueError):
+                    pass
+            size = item.get("size") or item.get("scale") or size
+        m_ = re.match(r"\s*(\d+)\s*x", str(size or ""))
+        return int(m_.group(1)) if m_ else 0
+
+    def url_of(item):
+        if isinstance(item, str):
+            return item if item.startswith("http") else ""
+        if isinstance(item, dict):
+            for k in ("src", "url", "image", "source"):
+                v = item.get(k)
+                if isinstance(v, str) and v.startswith("http"):
+                    return v
+            for v in item.values():
+                if isinstance(v, str) and v.startswith("http"):
+                    return v
+        return ""
+
+    shots = []
+    for sc in screenshots or []:
+        if not isinstance(sc, dict):
+            continue
+        sizes = sc.get("sizes") or sc.get("images") or []
+        cands = []
+        if isinstance(sizes, dict):
+            for size, item in sizes.items():
+                cands.append((width_of(size, item), url_of(item)))
+        elif isinstance(sizes, list):
+            for item in sizes:
+                cands.append((width_of(None, item), url_of(item)))
+        u = pick_size(cands)
+        if u:
+            shots.append(u)
+    return shots
+
+
 def info_flatpak(appid):
     """Flathub に聞く。説明が読めない言葉なら、パソコンの中の Flathub の一覧も見る。"""
     best, errors = {}, []
@@ -546,20 +600,15 @@ def info_flatpak(appid):
             continue
         if not isinstance(d, dict):
             continue
-        shots = []
-        for sc in d.get("screenshots") or []:
-            cands = []
-            for size, u in ((sc or {}).get("sizes") or {}).items():
-                try:
-                    cands.append((int(str(size).split("x")[0]), u))
-                except ValueError:
-                    pass
-            u = pick_size(cands)
-            if u:
-                shots.append(u)
-        info = {"summary": d.get("summary") or "",
-                "description": d.get("description") or "",
-                "homepage": (d.get("urls") or {}).get("homepage") or "",
+        try:
+            shots = flathub_shots(d.get("screenshots"))
+        except Exception as e:
+            errors.append(f"screenshots: {e}")
+            shots = []
+        urls = d.get("urls") if isinstance(d.get("urls"), dict) else {}
+        info = {"summary": text_of(d.get("summary")),
+                "description": text_of(d.get("description")),
+                "homepage": text_of(urls.get("homepage")),
                 "shots": shots}
         if not best.get("shots"):
             best = dict(info, summary="", description="")
