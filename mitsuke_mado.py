@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.3.4
+みつけ窓 (Mitsuke-mado) v0.3.5
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.3.4"
+APP_VERSION = "0.3.5"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"

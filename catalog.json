@@ -31,7 +31,7 @@
     {"id": "games", "icon": "🎮", "label": "気軽に遊べるゲームセット", "desc": "ちょっとした息抜きにぴったりの、かんたんなゲームの詰め合わせです。", "apps": ["ソリティア", "マインスイーパー", "数独", "リバーシ", "2048", "Quadrapassel", "上海（麻雀牌）", "SuperTuxKart"]},
     {"id": "care", "icon": "🛡️", "label": "安心メンテナンスセット", "desc": "調子が悪くなったときに戻せる記録、ファイルのバックアップ、容量の確認など、パソコンを長く安心して使うためのソフトです。", "apps": ["Timeshift", "Déjà Dup バックアップ", "Mission Center", "ディスク使用量アナライザー", "BleachBit", "ディスク"]},
     {"id": "kids", "icon": "🧒", "label": "家族・子ども向けセット", "desc": "遊びながら学べるソフトと、やさしいお絵描き・タイピング練習です。", "apps": ["GCompris", "KGeography", "Kalzium", "Stellarium", "Drawing", "Klavaro", "SuperTux"]},
-    {"id": "own", "icon": "🧩", "label": "〜窓シリーズ 全部入りセット", "desc": "作者が作った自作ソフトをまとめて入れます。", "apps": ["そらみ窓", "TOPOMIRU（トポミル）", "ながめ窓", "つむぎ窓", "PYAMP", "極み窓", "UltraCopy", "くみ窓", "よみがえり窓", "アーケード棚", "いれ窓"]}
+    {"id": "own", "icon": "🧩", "label": "〜窓シリーズ 全部入りセット", "desc": "作者が作った自作ソフトをまとめて入れます。", "apps": ["そらみ窓", "TOPOMIRU（トポミル）", "ながめ窓", "つむぎ窓", "PYAMP", "極み窓", "UltraCopy", "くみ窓", "よみがえり窓", "アーケード棚", "いれ窓", "きりはり窓", "たずね窓"]}
   ],
   "apps": [
     {"name": "VLC", "kind": "snap", "pkg": "vlc", "level": "かんたん", "purposes": ["video_watch"], "windows": ["Windows Media Player"], "desc": "ほとんどの動画・音楽ファイルを再生できる、定番のプレーヤーです。DVD も見られます。", "keywords": "動画 再生 映画 プレーヤー mp4 dvd"},
@@ -164,6 +164,8 @@
     {"name": "よみがえり窓", "kind": "github", "pkg": "yomigaeri-mado", "level": "かんたん", "purposes": ["own", "system"], "windows": [], "desc": "Ubuntu を入れ直したあと、前に入れていたアプリをまとめて入れ直せます。", "keywords": "再インストール 一括 バックアップ", "repo": "kenjiiida-commits/YomigaeriMado"},
     {"name": "アーケード棚", "kind": "github", "pkg": "arcade-tana", "level": "ふつう", "purposes": ["own", "game"], "windows": [], "desc": "アーケードゲームのエミュレーター MAME を、日本語で使いやすくするランチャーです（ゲームのデータは自分で用意します）。", "keywords": "mame アーケード レトロ ゲーム", "repo": "kenjiiida-commits/ArcadeTana"},
     {"name": "いれ窓", "kind": "github", "pkg": "iremado", "level": "かんたん", "purposes": ["own", "system"], "windows": ["インストーラー（.exe のダブルクリック）"], "desc": "DEB ファイルをダブルクリックするだけで、中身の確認・安全チェックをしてからインストールできます。更新やアンインストールもできます。", "keywords": "deb インストール インストーラー パッケージ", "repo": "kenjiiida-commits/IreMado"},
+    {"name": "きりはり窓", "kind": "github", "pkg": "kirihari-mado", "level": "かんたん", "purposes": ["own", "video_edit"], "windows": ["Clipchamp", "ゆっくりムービーメーカー"], "desc": "YouTube 向けのかんたん動画編集ソフトです。切って並べてテロップを入れるだけでなく、台本から VOICEVOX の声を作ったり、立ち絵を口パクさせたりできます。", "keywords": "動画 編集 youtube テロップ voicevox ずんだもん 立ち絵 カット", "repo": "kenjiiida-commits/KirihariMado"},
+    {"name": "たずね窓", "kind": "github", "pkg": "tazunemado", "level": "ふつう", "purposes": ["own", "system"], "windows": [], "desc": "Ubuntu で困ったことを日本語でたずねると、パソコンの中の AI が答えてくれる相談役です。AI が出したコマンドはボタンで実行できます（LM Studio などのローカル AI を使います）。", "keywords": "ai 相談 質問 困った コマンド 端末 ターミナル", "repo": "kenjiiida-commits/TazuneMado"},
     {"name": "リバーシ", "kind": "apt", "pkg": "iagno", "level": "かんたん", "purposes": ["game"], "windows": ["リバーシ"], "desc": "白と黒の石をはさんでひっくり返す、おなじみのゲームです。", "keywords": "ゲーム オセロ リバーシ"},
     {"name": "囲碁（qGo）", "kind": "apt", "pkg": "qgo", "level": "ふつう", "purposes": ["game"], "windows": ["囲碁ソフト"], "desc": "囲碁の盤面ソフトです。GNU Go と一緒に入れるので、コンピューターと対局できます。", "keywords": "ゲーム 囲碁 碁", "extra": ["gnugo"]},
     {"name": "麻雀牌の上海（KDE 版）", "kind": "apt", "pkg": "kmahjongg", "level": "かんたん", "purposes": ["game"], "windows": ["Microsoft Mahjong"], "desc": "いろいろな積み方が選べる上海パズルです。", "keywords": "ゲーム 上海 麻雀 パズル"},
