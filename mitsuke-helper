@@ -4,7 +4,7 @@
 
   pkexec /usr/lib/mitsuke-mado/mitsuke-helper install <名前> [<名前> ...]
   pkexec /usr/lib/mitsuke-mado/mitsuke-helper remove  <名前> [<名前> ...]
-  pkexec /usr/lib/mitsuke-mado/mitsuke-helper update
+  pkexec /usr/lib/mitsuke-mado/mitsuke-helper update [<自作ソフトの名前> ...]
 
 安全のための決まりごと
   - 入れたり消したりできるのは、このファイルと同じ場所にある catalog.json
@@ -212,20 +212,21 @@ def main(argv):
     with open(CATALOG, encoding="utf-8") as f:
         apps = {a["pkg"]: a for a in json.load(f)["apps"]}
 
+    if action != "update" and not names:
+        say("名前がありません")
+        return 2
+    bad = [n for n in names if not SAFE.match(n) or n not in apps
+           or (action == "update" and apps[n]["kind"] != "github")]
+    if bad:
+        say("一覧にないソフトは扱えません: " + " ".join(bad))
+        say("##RESULT ng")
+        return 2
     if action == "update":
-        if names:
-            say("update には名前を付けません")
-            return 2
+        # apt・Snap・Flatpak を新しくしたあと、作者の自作ソフト（GitHub）も新しくする
         ok = all([step(k, update_part, k) for k in ("apt", "snap", "flatpak")])
+        for n in dict.fromkeys(names):
+            ok &= step(n, install_github, apps[n])
     else:
-        if not names:
-            say("名前がありません")
-            return 2
-        bad = [n for n in names if not SAFE.match(n) or n not in apps]
-        if bad:
-            say("一覧にないソフトは扱えません: " + " ".join(bad))
-            say("##RESULT ng")
-            return 2
         seen, ok = set(), True
         for n in names:
             if n in seen:

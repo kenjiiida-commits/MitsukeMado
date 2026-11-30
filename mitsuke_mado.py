@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.4.0
+みつけ窓 (Mitsuke-mado) v0.5.0
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -17,11 +17,13 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
+import unicodedata
 import html
 import urllib.parse
 import urllib.request
 
-from PySide6.QtCore import QProcess, QObject, QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QProcess, QObject, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (QColor, QDesktopServices, QFont, QIcon, QPainter,
                            QPixmap)
 from PySide6.QtWidgets import (
@@ -32,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
 
@@ -339,58 +341,115 @@ def has_japanese(text):
     return bool(re.search(r"[\u3040-\u30ff\u4e00-\u9fff]", text or ""))
 
 
-def info_apt(pkg):
-    """Ubuntu のソフト情報（DEP-11）から探す。"""
+def dep11_info(d, base):
+    """DEP-11 の1件分を、みつけ窓で使う形にする。"""
+    def full(u):
+        if not u:
+            return ""
+        return u if u.startswith("http") else base.rstrip("/") + "/" + u
+    shots = []
+    for sc in d.get("Screenshots") or []:
+        cands = [(t.get("width", 0), full(t.get("url")))
+                 for t in sc.get("thumbnails") or []]
+        src = sc.get("source-image") or {}
+        cands.append((src.get("width", 9999), full(src.get("url"))))
+        u = pick_size(cands)
+        if u:
+            shots.append(u)
+    return {"summary": localized(d.get("Summary")),
+            "description": localized(d.get("Description")),
+            "homepage": (d.get("Url") or {}).get("homepage", ""),
+            "shots": shots}
+
+
+APT_INDEX = {"sig": None, "data": {}}
+APT_LOCK = threading.Lock()
+WANTED_APT = set()       # 一覧に載っている apt のソフト（起動時に入れる）
+
+
+def dep11_files():
+    return sorted({p for g in DEP11_GLOBS for p in glob.glob(g)})
+
+
+def dep11_signature(files):
+    sig = []
+    for p in files:
+        try:
+            st = os.stat(p)
+            sig.append([p, st.st_size, int(st.st_mtime)])
+        except OSError:
+            pass
+    return sig
+
+
+def build_apt_index(wanted):
+    """DEP-11 を1回だけ全部読んで、一覧にあるソフトの情報をまとめて覚える。
+    結果は ~/.cache/mitsuke-mado/apt-info.json に保存し、DEP-11 が
+    変わるまで（apt update されるまで）使い回す。"""
     import gzip
     try:
         import yaml
     except ImportError:
         return {}
-    files = sorted({p for g in DEP11_GLOBS for p in glob.glob(g)})
-    for path in files:
-        base, doc, hit = "", [], False
+    files = dep11_files()
+    sig = dep11_signature(files)
+    with APT_LOCK:
+        if APT_INDEX["sig"] == sig and wanted <= set(APT_INDEX["data"]):
+            return APT_INDEX["data"]
+        path = os.path.join(CACHE_DIR, "apt-info.json")
         try:
-            with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if not base and line.startswith("MediaBaseUrl:"):
-                        base = line.split(":", 1)[1].strip()
-                    if line.startswith("---"):
-                        if hit:
-                            break
-                        doc = []
-                        continue
-                    doc.append(line)
-                    if line.rstrip("\n") == "Package: " + pkg:
-                        hit = True
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+            if saved.get("sig") == sig and wanted <= set(saved.get("data", {})):
+                APT_INDEX.update(sig=sig, data=saved["data"])
+                return APT_INDEX["data"]
         except Exception:
-            continue
-        if not hit:
-            continue
+            pass
+        data = {}
+        for path_ in files:
+            base, doc, hit = "", [], None
+            try:
+                with gzip.open(path_, "rt", encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if not base and line.startswith("MediaBaseUrl:"):
+                            base = line.split(":", 1)[1].strip()
+                        if line.startswith("---"):
+                            if hit and hit not in data:
+                                try:
+                                    data[hit] = dep11_info(
+                                        yaml.safe_load("".join(doc)) or {}, base)
+                                except Exception:
+                                    pass
+                            doc, hit = [], None
+                            continue
+                        doc.append(line)
+                        if line.startswith("Package: "):
+                            name = line[9:].strip()
+                            if name in wanted:
+                                hit = name
+                    if hit and hit not in data:
+                        try:
+                            data[hit] = dep11_info(yaml.safe_load("".join(doc)) or {}, base)
+                        except Exception:
+                            pass
+            except Exception:
+                continue
+        for w in wanted:              # 見つからなかったものも「なし」と覚える
+            data.setdefault(w, {})
+        APT_INDEX.update(sig=sig, data=data)
         try:
-            d = yaml.safe_load("".join(doc)) or {}
+            os.makedirs(CACHE_DIR, exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"sig": sig, "data": data}, f, ensure_ascii=False)
+            os.replace(path + ".tmp", path)
         except Exception:
-            continue
+            pass
+        return data
 
-        def full(u):
-            if not u:
-                return ""
-            return u if u.startswith("http") else base.rstrip("/") + "/" + u
-        shots = []
-        for s in d.get("Screenshots") or []:
-            cands = [(t.get("width", 0), full(t.get("url")))
-                     for t in s.get("thumbnails") or []]
-            src = s.get("source-image") or {}
-            cands.append((src.get("width", 9999), full(src.get("url"))))
-            u = pick_size(cands)
-            if u:
-                shots.append(u)
-        return {"summary": localized(d.get("Summary")),
-                "description": localized(d.get("Description")),
-                "lang_ja": isinstance(d.get("Description"), dict)
-                and "ja" in d.get("Description"),
-                "homepage": (d.get("Url") or {}).get("homepage", ""),
-                "shots": shots}
-    return {}
+
+def info_apt(pkg):
+    """Ubuntu のソフト情報（DEP-11）から探す。"""
+    return build_apt_index(WANTED_APT | {pkg}).get(pkg, {})
 
 
 def info_snap(pkg):
@@ -607,6 +666,145 @@ def cached_image(url):
     return path
 
 
+# ---------------------------------------------- 検索（ひらがな・カタカナを区別しない）
+# 英語の名前に、日本語での呼び方を足して、ひらがなでも見つかるようにする
+READINGS = {
+    "excel": "エクセル", "word": "ワード", "powerpoint": "パワーポイント パワポ",
+    "office": "オフィス", "outlook": "アウトルック", "onenote": "ワンノート",
+    "access": "アクセス", "publisher": "パブリッシャー",
+    "photoshop": "フォトショップ フォトショ", "illustrator": "イラストレーター イラレ",
+    "premiere": "プレミア", "lightroom": "ライトルーム", "acrobat": "アクロバット",
+    "indesign": "インデザイン", "autocad": "オートキャド", "fusion": "フュージョン",
+    "zoom": "ズーム", "discord": "ディスコード", "slack": "スラック",
+    "telegram": "テレグラム", "signal": "シグナル", "steam": "スチーム",
+    "minecraft": "マインクラフト マイクラ", "chrome": "クローム グーグルクローム",
+    "edge": "エッジ", "firefox": "ファイアフォックス ファイヤーフォックス",
+    "thunderbird": "サンダーバード", "spotify": "スポティファイ",
+    "itunes": "アイチューンズ", "notion": "ノーション", "evernote": "エバーノート",
+    "visual studio code": "ブイエスコード", "vscode": "ブイエスコード",
+    "virtualbox": "バーチャルボックス", "kindle": "キンドル", "winamp": "ウィナンプ",
+    "7-zip": "セブンジップ", "lhaplus": "ラプラス", "audacity": "オーダシティ",
+    "obs": "オービーエス", "anki": "アンキ", "deepl": "ディープエル",
+    "google": "グーグル", "snipping": "スニッピング", "media player": "メディアプレーヤー",
+    "gimp": "ギンプ", "vlc": "ブイエルシー", "libreoffice": "リブレオフィス",
+    "blender": "ブレンダー", "inkscape": "インクスケープ", "krita": "クリタ",
+    "obsidian": "オブシディアン", "calibre": "キャリバー", "handbrake": "ハンドブレーキ",
+    "kdenlive": "ケーデンライブ", "shotcut": "ショットカット",
+    "openshot": "オープンショット", "stellarium": "ステラリウム",
+    "freecad": "フリーキャド", "kicad": "キキャド", "arduino": "アルドゥイーノ",
+    "python": "パイソン", "scratch": "スクラッチ", "zip": "ジップ",
+    "pdf": "ピーディーエフ", "dvd": "ディーブイディー", "cd": "シーディー",
+    "usb": "ユーエスビー", "wi-fi": "ワイファイ", "mp3": "エムピースリー",
+    "youtube": "ユーチューブ", "ocr": "オーシーアール",
+    # よく使う漢字の言葉（ひらがなで打っても見つかるように）
+    "動画": "どうが", "編集": "へんしゅう", "写真": "しゃしん", "画像": "がぞう",
+    "音楽": "おんがく", "録画": "ろくが", "録音": "ろくおん", "再生": "さいせい",
+    "変換": "へんかん", "文書": "ぶんしょ", "表計算": "ひょうけいさん",
+    "電卓": "でんたく", "計算": "けいさん", "絵": "え", "地図": "ちず",
+    "星": "ほし", "宇宙": "うちゅう", "勉強": "べんきょう", "暗記": "あんき",
+    "翻訳": "ほんやく", "辞書": "じしょ", "圧縮": "あっしゅく", "解凍": "かいとう",
+    "日本語": "にほんご", "入力": "にゅうりょく", "家計簿": "かけいぼ",
+    "予定": "よてい", "印刷": "いんさつ", "天気": "てんき", "時計": "とけい",
+    "地球": "ちきゅう", "電子書籍": "でんししょせき", "手書き": "てがき",
+    "通話": "つうわ", "会議": "かいぎ", "配信": "はいしん", "作曲": "さっきょく",
+    "楽譜": "がくふ", "掃除": "そうじ", "容量": "ようりょう", "設計": "せっけい",
+    "図面": "ずめん", "将棋": "しょうぎ", "囲碁": "いご", "麻雀": "まーじゃん",
+    "自作": "じさく", "読み取り": "よみとり", "文字": "もじ", "字幕": "じまく",
+}
+
+
+def norm(text):
+    """全角・半角、大文字・小文字、カタカナ・ひらがなの違いをなくす。"""
+    t = unicodedata.normalize("NFKC", text or "").lower()
+    return "".join(chr(ord(c) - 0x60) if "ァ" <= c <= "ヶ" else c for c in t)
+
+
+def search_text(app, purposes):
+    raw = " ".join([app["name"], app["desc"], app.get("keywords", ""),
+                    " ".join(app.get("windows", []))] +
+                   [p["label"] for p in purposes if p["id"] in app["purposes"]])
+    low = raw.lower()
+    extra = [r for k, r in READINGS.items() if k in low]
+    return norm(raw + " " + " ".join(extra))
+
+
+def search_hit(app, purposes, words):
+    hay = search_text(app, purposes)
+    return all(norm(w) in hay for w in words)
+
+
+# ------------------------------------------- 自作ソフト（GitHub）の新しい版を調べる
+LATEST_TTL = 3600     # 1時間は調べた結果を使い回す（GitHub に何度も聞かないため）
+
+
+def installed_versions():
+    out = run(["dpkg-query", "-W", "-f=${Package} ${Version}\n"])
+    return dict(l.split(" ", 1) for l in out.splitlines() if " " in l)
+
+
+def version_newer(new, old):
+    """new が old より新しいか。"""
+    if not new or not old or new == old:
+        return False
+    if shutil.which("dpkg"):
+        try:
+            return subprocess.run(["dpkg", "--compare-versions", new, "gt", old],
+                                  timeout=10).returncode == 0
+        except Exception:
+            pass
+
+    def key(v):
+        return [int(x) if x.isdigit() else x for x in re.split(r"[.\-+~]", v)]
+    try:
+        return key(new) > key(old)
+    except TypeError:
+        return new > old
+
+
+def latest_github_version(repo):
+    """最新リリースのタグ名から版を調べる（API を使わないので回数制限にかからない）。"""
+    req = urllib.request.Request(f"https://github.com/{repo}/releases/latest",
+                                 headers=UA, method="HEAD")
+    with urllib.request.urlopen(req, timeout=20) as r:
+        tag = r.geturl().rstrip("/").rsplit("/", 1)[1]
+    if tag in ("releases", "latest"):
+        return ""
+    return tag[1:] if tag[:1] in "vV" else tag
+
+
+def github_updates(apps, force=False):
+    """入っている自作ソフトのうち、新しい版があるもの: {pkg: (今の版, 新しい版)}"""
+    path = os.path.join(CACHE_DIR, "latest.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            cache = json.load(f)
+    except Exception:
+        cache = {}
+    now = time.time()
+    vers = installed_versions()
+    found = {}
+    for app in apps:
+        if app["kind"] != "github" or app["pkg"] not in vers:
+            continue
+        c = cache.get(app["repo"])
+        if force or not c or now - c.get("t", 0) > LATEST_TTL:
+            try:
+                c = {"v": latest_github_version(app["repo"]), "t": now}
+            except Exception:
+                continue
+            cache[app["repo"]] = c
+        cur = vers[app["pkg"]]
+        if version_newer(c["v"], cur):
+            found[app["pkg"]] = (cur, c["v"])
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(cache, f)
+    except Exception:
+        pass
+    return found
+
+
 KIND_LABEL = {"apt": "Ubuntu 公式", "snap": "Snap Store",
               "flatpak": "Flathub", "github": "作者の GitHub"}
 
@@ -617,6 +815,11 @@ ORDER = {"かんたん": 0, "ふつう": 1, "上級者向け": 2}
 BTN_GREEN = ("QPushButton { background: #2e7d32; color: white; font-weight: bold;"
              " padding: 6px 18px; border-radius: 6px; }"
              "QPushButton:disabled { background: #9e9e9e; }")
+
+
+BTN_BLUE = ("QPushButton { background: #1565c0; color: white; font-weight: bold;"
+            " padding: 6px 18px; border-radius: 6px; }"
+            "QPushButton:disabled { background: #9e9e9e; }")
 
 
 def level_badge(lv):
@@ -681,14 +884,18 @@ class AppCard(QFrame):
         self.btn_install = QPushButton("入れる")
         self.btn_open = QPushButton("開く")
         self.btn_remove = QPushButton("消す")
+        self.btn_update = QPushButton("新しくする")
         self.btn_detail = QPushButton("くわしく")
+        self.btn_update.setStyleSheet(BTN_BLUE)
         self.btn_install.setStyleSheet(BTN_GREEN)
         self.btn_open.setStyleSheet("QPushButton { padding: 6px 18px; }")
         self.btn_install.clicked.connect(lambda: win.request("install", [app]))
         self.btn_open.clicked.connect(lambda: win.launch(app))
         self.btn_remove.clicked.connect(lambda: win.request("remove", [app]))
+        self.btn_update.clicked.connect(lambda: win.request("install", [app]))
         self.btn_detail.clicked.connect(lambda: win.show_detail(app))
-        for x in (self.btn_install, self.btn_open, self.btn_remove, self.btn_detail):
+        for x in (self.btn_install, self.btn_update, self.btn_open,
+                  self.btn_remove, self.btn_detail):
             x.setCursor(Qt.PointingHandCursor)
             b.addWidget(x)
         b.addStretch(1)
@@ -716,6 +923,10 @@ class AppCard(QFrame):
             if msg:
                 self.status.setText(msg[0])
                 self.status.setStyleSheet(f"color: {msg[1]};")
+            elif inst and app["pkg"] in win.updates:
+                cur, new = win.updates[app["pkg"]]
+                self.status.setText(f"🆕 新しい版があります（{cur} → {new}）")
+                self.status.setStyleSheet("color: #1565c0; font-weight: bold;")
             elif inst:
                 self.status.setText("✅ 入っています")
                 self.status.setStyleSheet("color: #2e7d32;")
@@ -729,6 +940,8 @@ class AppCard(QFrame):
         self.btn_open.setEnabled(bool(path) and not busy)
         self.btn_remove.setVisible(inst)
         self.btn_remove.setEnabled(not busy)
+        self.btn_update.setVisible(inst and app["pkg"] in win.updates)
+        self.btn_update.setEnabled(not busy)
 
 
 class InfoWorker(QObject):
@@ -756,6 +969,23 @@ class InfoWorker(QObject):
                 self.image.emit(i, cached_image(url))
             except Exception:
                 self.image.emit(i, "")
+
+
+class UpdateChecker(QObject):
+    done = Signal(object)
+
+    def __init__(self, apps, force=False):
+        super().__init__()
+        self.apps, self.force = apps, force
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            self.done.emit(github_updates(self.apps, self.force))
+        except Exception:
+            self.done.emit(None)
 
 
 class DetailDialog(QDialog):
@@ -917,8 +1147,15 @@ class MainWindow(QMainWindow):
         self.log_text = ""
         self.logs = {}           # 名前 -> 最後の記録
         self.messages = {}       # pkg -> (文, 色)
+        self.updates = {}        # pkg -> (今の版, 新しい版)  自作ソフトの新しい版
+        self.announced = set()   # もう知らせた新しい版
+        self.checker = None
         self._build_ui()
         self.show_home()
+        QTimer.singleShot(1500, self.check_updates)
+        WANTED_APT.update(a["pkg"] for a in self.apps if a["kind"] == "apt")
+        threading.Thread(target=build_apt_index, args=(set(WANTED_APT),),
+                         daemon=True).start()
 
     # ---- 画面づくり
     def _build_ui(self):
@@ -928,7 +1165,7 @@ class MainWindow(QMainWindow):
         top = QHBoxLayout()
         self.search = QLineEdit()
         self.search.setPlaceholderText(
-            "🔍 やりたいこと・ソフトの名前で探す（例：動画　写真　Excel　ペイント）")
+            "🔍 やりたいこと・ソフトの名前で探す（ひらがなでも OK　例：どうが　しゃしん　えくせる　ぺいんと）")
         self.search.setClearButtonEnabled(True)
         self.search.setMinimumHeight(36)
         f = self.search.font()
@@ -1071,10 +1308,15 @@ class MainWindow(QMainWindow):
 
     def show_installed(self):
         apps = [a for a in self.apps if is_installed(a, self.state)]
+        apps.sort(key=lambda a: (a["pkg"] not in self.updates,))
+        n = len(self.outdated_apps())
+        note = (f"<br><b style='color:#1565c0'>🆕 作者の自作ソフト {n} 本に"
+                "新しい版があります。</b>「まとめて更新」で一緒に新しくなります。"
+                if n else "")
         self._set_page("<h2>✅ 入れたソフト・更新</h2>みつけ窓の一覧にあるソフトのうち、"
                        "このパソコンに入っているものです。<br>"
                        "右の「まとめて更新」で、パソコンの中のソフトを"
-                       "（みつけ窓で入れていないものも）全部新しくできます。",
+                       "（みつけ窓で入れていないものも）全部新しくできます。" + note,
                        self._card_list(apps, "まだ入っていません。"),
                        "🔄 まとめて更新", self.request_update)
 
@@ -1156,19 +1398,13 @@ class MainWindow(QMainWindow):
                 btn.setEnabled(False)
 
     def on_search(self, text):
-        words = text.strip().lower().split()
+        words = norm(text).split()
         if not words:
             item = self.nav.currentItem()
             self.on_nav(item, None)
             return
 
-        def hit(a):
-            hay = " ".join([a["name"], a["desc"], a.get("keywords", ""),
-                            " ".join(a.get("windows", []))] +
-                           [p["label"] for p in self.purposes
-                            if p["id"] in a["purposes"]]).lower()
-            return all(w in hay for w in words)
-        apps = [a for a in self.apps if hit(a)]
+        apps = [a for a in self.apps if search_hit(a, self.purposes, words)]
         self._set_page(f"<h2>🔍 「{html.escape(text.strip())}」の検索結果"
                        f"（{len(apps)} 件）</h2>",
                        self._card_list(apps, "見つかりませんでした。"
@@ -1227,6 +1463,36 @@ class MainWindow(QMainWindow):
     def start_worker(self, w):
         w.start()
 
+    def check_updates(self, force=False):
+        """入っている自作ソフトに新しい版があるか、裏で調べる。"""
+        if self.checker is not None:
+            return
+        self.checker = UpdateChecker(self.apps, force)
+        self.checker.done.connect(self.on_updates)
+        self.checker.start()
+
+    def on_updates(self, found):
+        self.checker = None
+        if found is None:
+            return
+        new = set(found) - set(self.updates) - self.announced
+        self.updates = found
+        self.announced |= set(found)
+        if new and not self.current:
+            names = [a["name"] for a in self.apps if a["pkg"] in new]
+            self.footer.setText("🆕 作者の自作ソフトに新しい版があります："
+                                + "・".join(names) +
+                                "（「✅ 入れたソフト・更新」から新しくできます）")
+        item = self.nav.currentItem()
+        if item and item.data(Qt.UserRole) == "installed" \
+                and not self.search.text().strip():
+            self.show_installed()
+        self.refresh_all()
+
+    def outdated_apps(self):
+        return [a for a in self.apps if a["pkg"] in self.updates
+                and is_installed(a, self.state)]
+
     # ---- 操作
     def all_jobs(self):
         return ([self.current] if self.current else []) + self.queue
@@ -1261,7 +1527,7 @@ class MainWindow(QMainWindow):
                 "（作ったファイルは消えません）")
             if ans != QMessageBox.Yes:
                 return
-        elif app.get("level") == "上級者向け":
+        elif app.get("level") == "上級者向け" and not is_installed(app, self.state):
             ans = QMessageBox.question(
                 self, APP_NAME, f"「{app['name']}」は上級者向けのソフトです。"
                 "入れてもよろしいですか？")
@@ -1296,11 +1562,14 @@ class MainWindow(QMainWindow):
         ans = QMessageBox.question(
             self, APP_NAME, "パソコンの中のソフトを全部、新しい版にします。\n"
             "（Ubuntu 公式・Snap・Flatpak のすべて。みつけ窓で入れていないものも"
-            "含みます）\n\n数分〜数十分かかることがあります。"
+            "含みます）" +
+            ("\n作者の自作ソフト（" + "・".join(a["name"] for a in self.outdated_apps())
+             + "）も新しくします。" if self.outdated_apps() else "") +
+            "\n\n数分〜数十分かかることがあります。"
             "途中でパソコンの電源を切らないでください。\n\nよろしいですか？")
         if ans != QMessageBox.Yes:
             return
-        self.enqueue({"action": "update", "apps": []})
+        self.enqueue({"action": "update", "apps": self.outdated_apps()})
 
     def enqueue(self, job):
         for a in job["apps"]:
@@ -1365,6 +1634,13 @@ class MainWindow(QMainWindow):
             else:
                 ng = [label for key, label in UPDATE_PARTS
                       if results.get(key) is False]
+                for app in job["apps"]:
+                    self.logs[app["name"]] = parts.get(app["pkg"], log)
+                    if results.get(app["pkg"]):
+                        self.updates.pop(app["pkg"], None)
+                        self.messages[app["pkg"]] = ("🎉 新しい版にしました。", "#2e7d32")
+                    else:
+                        ng.append(app["name"])
                 if not ng:
                     self.footer.setText("🎉 パソコンのソフトを全部新しくしました。")
                     QMessageBox.information(
@@ -1372,26 +1648,36 @@ class MainWindow(QMainWindow):
                         "使っているソフトは、一度閉じて開き直すと新しい版になります。")
                 else:
                     what, todo = explain_error(
-                        "".join(parts.get(k, "") for k, _lb in UPDATE_PARTS
+                        "".join(parts.get(k, "") for k in
+                                [k for k, _lb in UPDATE_PARTS] +
+                                [a["pkg"] for a in job["apps"]]
                                 if results.get(k) is False), code)
                     self.footer.setText("一部のソフトを更新できませんでした。")
                     QMessageBox.warning(
                         self, APP_NAME, "次のものを更新できませんでした：\n" +
                         "\n".join("・" + x for x in ng) + f"\n\n{what}\n{todo}")
             self.refresh_all()
+            self.check_updates()
             self.next_job()
             return
 
         ok_names, ng_names, last_what = [], [], ""
         for app in job["apps"]:
             self.logs[app["name"]] = parts.get(app["pkg"], log)
+            upgrading = app["pkg"] in self.updates
             if job["action"] == "install":
-                ok = is_installed(app, self.state) or results.get(app["pkg"]) is True
+                if app["pkg"] in results:
+                    ok = results[app["pkg"]]
+                else:
+                    ok = is_installed(app, self.state) and not upgrading
             else:
                 ok = not is_installed(app, self.state)
             if ok:
                 ok_names.append(app["name"])
-                if job["action"] == "install":
+                if job["action"] == "install" and upgrading:
+                    self.updates.pop(app["pkg"], None)
+                    self.messages[app["pkg"]] = ("🎉 新しい版にしました。", "#2e7d32")
+                elif job["action"] == "install":
                     note = ""
                     if app.get("after") in AFTER:
                         note = "\n" + AFTER[app["after"]]()
@@ -1413,8 +1699,11 @@ class MainWindow(QMainWindow):
             name = job["apps"][0]["name"]
             if job["action"] == "install":
                 if ok_names:
-                    self.footer.setText(f"「{name}」が入りました。"
-                                        "アプリの一覧（画面左下のボタン）からも開けます。")
+                    self.footer.setText(
+                        f"「{name}」を新しい版にしました。" if "新しい版" in
+                        self.messages[job["apps"][0]["pkg"]][0] else
+                        f"「{name}」が入りました。"
+                        "アプリの一覧（画面左下のボタン）からも開けます。")
                 else:
                     self.footer.setText(f"「{name}」を入れられませんでした。{last_what}")
             else:
@@ -1435,6 +1724,8 @@ class MainWindow(QMainWindow):
                     ("\n\nうまくいかなかったソフトは、カードに理由が出ています。"
                      if ng_names else ""))
         self.refresh_all()
+        if any(a["kind"] == "github" for a in job["apps"]):
+            self.check_updates()
         self.next_job()
 
     def launch(self, app):
