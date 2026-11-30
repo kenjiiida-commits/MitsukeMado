@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Mitsuke-mado</vendor>
+  <vendor_url>https://github.com/kenjiiida-commits/MitsukeMado</vendor_url>
+  <icon_name>mitsuke-mado</icon_name>
+  <action id="io.github.kenjiiidacommits.mitsukemado.helper">
+    <description>Install, remove or update apps with Mitsuke-mado</description>
+    <description xml:lang="ja">みつけ窓でソフトを入れる・消す・更新する</description>
+    <message>Authentication is required to install, remove or update apps with Mitsuke-mado</message>
+    <message xml:lang="ja">みつけ窓でソフトを入れたり、消したり、更新したりするには、パスワードが必要です</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/mitsuke-mado/mitsuke-helper</annotate>
+  </action>
+</policyconfig>

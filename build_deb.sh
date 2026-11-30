@@ -1,20 +1,23 @@
 #!/bin/bash
 # みつけ窓 の DEB パッケージを作る
 #   使い方:  bash build_deb.sh
-#   できたら: sudo apt install ./mitsuke-mado_0.3.5_all.deb
+#   できたら: sudo apt install ./mitsuke-mado_0.4.0_all.deb
 set -e
 cd "$(dirname "$0")"
 
-VER=0.3.5
+VER=0.4.0
 PKG=mitsuke-mado
 ROOT=build/${PKG}_${VER}_all
 
 rm -rf build
 mkdir -p "$ROOT/DEBIAN" "$ROOT/usr/lib/$PKG" "$ROOT/usr/bin" \
          "$ROOT/usr/share/applications" "$ROOT/usr/share/doc/$PKG" \
-         "$ROOT/usr/share/icons/hicolor/scalable/apps"
+         "$ROOT/usr/share/icons/hicolor/scalable/apps" \
+         "$ROOT/usr/share/polkit-1/actions"
 
 install -m 644 mitsuke_mado.py catalog.json mitsuke-mado.svg "$ROOT/usr/lib/$PKG/"
+install -m 755 mitsuke-helper "$ROOT/usr/lib/$PKG/mitsuke-helper"
+install -m 644 io.github.kenjiiidacommits.mitsukemado.policy "$ROOT/usr/share/polkit-1/actions/"
 install -m 644 mitsuke-mado.svg "$ROOT/usr/share/icons/hicolor/scalable/apps/$PKG.svg"
 install -m 644 LICENSE "$ROOT/usr/share/doc/$PKG/copyright"
 

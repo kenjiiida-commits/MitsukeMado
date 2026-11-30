@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-みつけ窓 (Mitsuke-mado) v0.3.5
+みつけ窓 (Mitsuke-mado) v0.4.0
 Ubuntu の初心者が、やりたいことからソフトを見つけて、
 ボタン1つで入れたり・開いたり・消したりできるソフト。
 
@@ -13,11 +13,9 @@ import glob
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import html
 import urllib.parse
@@ -34,10 +32,9 @@ from PySide6.QtWidgets import (
 )
 
 APP_NAME = "みつけ窓"
-APP_VERSION = "0.3.5"
+APP_VERSION = "0.4.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 CATALOG_PATH = os.path.join(HERE, "catalog.json")
-FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 
 LEVEL_COLOR = {"かんたん": "#2e7d32", "ふつう": "#1565c0", "上級者向け": "#c62828"}
 AVATAR_COLORS = ["#e57373", "#64b5f6", "#81c784", "#ffb74d", "#ba68c8",
@@ -171,138 +168,26 @@ AFTER = {"mozc_input": mozc_input}
 
 
 # ----------------------------------------------------- 命令（台本）づくり
-# GitHub の最新リリースから DEB を取ってくる（引数: リポジトリ パッケージ名 保存先）
-GITHUB_FETCH = r"""
-import json, re, sys, urllib.request, urllib.error
-repo, pkg, dest = sys.argv[1:4]
-UA = {"User-Agent": "mitsuke-mado"}
-pat = re.compile(re.escape(pkg) + r"_[^/]*_(all|amd64)\.deb$")
-
-def save(url):
-    print("download:", url)
-    req = urllib.request.Request(url, headers=UA)
-    with urllib.request.urlopen(req, timeout=120) as r, \
-            open(dest + "/" + url.rsplit("/", 1)[1], "wb") as f:
-        f.write(r.read())
-
-def by_api():
-    req = urllib.request.Request(
-        "https://api.github.com/repos/%s/releases/latest" % repo, headers=UA)
-    rel = json.load(urllib.request.urlopen(req, timeout=30))
-    return [a["browser_download_url"] for a in rel.get("assets", [])
-            if pat.match(a["name"])]
-
-def by_page():
-    # API の回数制限にかかったとき: 最新版のページからタグ名を調べて推測する
-    req = urllib.request.Request(
-        "https://github.com/%s/releases/latest" % repo, headers=UA)
-    tag = urllib.request.urlopen(req, timeout=30).geturl().rsplit("/", 1)[1]
-    if tag == "releases":
-        return []
-    ver = tag[1:] if tag[:1] in "vV" else tag
-    base = "https://github.com/%s/releases/download/%s/" % (repo, tag)
-    return [base + "%s_%s_%s.deb" % (pkg, ver, arch) for arch in ("all", "amd64")]
-
-try:
-    try:
-        urls = by_api()
-    except urllib.error.HTTPError as e:
-        if e.code not in (403, 429):
-            raise
-        urls = by_page()
-    for u in urls:
-        try:
-            save(u)
-            sys.exit(0)
-        except urllib.error.HTTPError:
-            continue
-    print("##NODEB"); sys.exit(1)
-except urllib.error.HTTPError as e:
-    print("##NODEB", e); sys.exit(1)
-except urllib.error.URLError as e:
-    print("Could not resolve:", e); sys.exit(1)
-"""
+# 管理者の権限で動く「お手伝い役」。管理者しか書き換えられない場所に置き、
+# みつけ窓からはソフトの名前だけを渡す（入れ方は お手伝い役が catalog.json から決める）。
+HELPER_INSTALLED = "/usr/lib/mitsuke-mado/mitsuke-helper"
 
 
-def app_steps(action, app):
-    """1本分の命令の並び（root で実行）。"""
-    q = shlex.quote
-    kind, pkg = app["kind"], q(app["pkg"])
-    lines = []
-    if action == "install":
-        if kind == "apt":
-            if app["pkg"] == "ubuntu-restricted-extras":
-                lines.append("echo ttf-mscorefonts-installer "
-                             "msttcorefonts/accepted-mscorefonts-eula select true"
-                             " | debconf-set-selections")
-            pkgs = " ".join(q(x) for x in [app["pkg"]] + app.get("extra", []))
-            lines += ["apt_update", f"apt-get install -y {pkgs}"]
-        elif kind == "github":
-            lines += ['d=$(mktemp -d)', 'chmod 755 "$d"',
-                      f'python3 -c {q(GITHUB_FETCH)} {q(app["repo"])} {pkg} "$d"',
-                      "apt_update",
-                      'apt-get install -y "$d"/*.deb']
-        elif kind == "snap":
-            lines.append(f"snap install {pkg}" +
-                         (" --classic" if app.get("classic") else ""))
-        elif kind == "flatpak":
-            lines += ["command -v flatpak >/dev/null || "
-                      "{ apt_update; apt-get install -y flatpak; }",
-                      f"flatpak remote-add --if-not-exists flathub {FLATHUB}",
-                      f"flatpak install -y --noninteractive flathub {pkg}"]
-    else:
-        if kind in ("apt", "github"):
-            lines.append(f"apt-get remove -y {pkg}")
-        elif kind == "snap":
-            lines.append(f"snap remove {pkg}")
-        elif kind == "flatpak":
-            lines.append(f"flatpak uninstall -y --noninteractive {pkg} || "
-                         f"flatpak uninstall -y --noninteractive --user {pkg}")
-    return lines
+def helper_path():
+    if os.path.exists(HELPER_INSTALLED):
+        return HELPER_INSTALLED
+    return os.path.join(HERE, "mitsuke-helper")    # 開発中（DEB で入れていないとき）
 
-
-SCRIPT_HEAD = [
-    "#!/bin/bash",
-    "export DEBIAN_FRONTEND=noninteractive",
-    "set -o pipefail",
-    "APT_DONE=0",
-    "apt_update() {",
-    "  if [ $APT_DONE = 0 ]; then apt-get update || true; APT_DONE=1; fi",
-    "}",
-    "ALL=ok",
-]
 
 UPDATE_PARTS = [
-    ("apt", "Ubuntu のソフト（apt）",
-     ["apt-get update", "apt-get -y upgrade"]),
-    ("snap", "Snap のソフト",
-     ["if command -v snap >/dev/null; then snap refresh; fi"]),
-    ("flatpak", "Flatpak のソフト",
-     ["if command -v flatpak >/dev/null; then "
-      "flatpak update -y --noninteractive; fi"]),
+    ("apt", "Ubuntu のソフト（apt）"),
+    ("snap", "Snap のソフト"),
+    ("flatpak", "Flatpak のソフト"),
 ]
 
 
-def batch_script(action, apps):
-    """root で実行する台本。1本ごとに ##BEGIN 名前 と ##APP 名前 ok/ng を出し、
-    最後に ##RESULT ok / ng を出す。action が update のときは apps は使わない。"""
-    out = list(SCRIPT_HEAD)
-    if action == "update":
-        steps = [(key, lines) for key, _label, lines in UPDATE_PARTS]
-    else:
-        steps = [(app["pkg"], app_steps(action, app)) for app in apps]
-    for i, (key, lines) in enumerate(steps):
-        k = shlex.quote(key)
-        out += [f"step_{i}() {{"] + ["  " + l + " || return 1" for l in lines] + ["}"]
-        out += [f"echo '##BEGIN '{k}",
-                f"if step_{i}; then echo '##APP '{k}' ok'; "
-                f"else echo '##APP '{k}' ng'; ALL=ng; fi"]
-    out += ["echo \"##RESULT $ALL\""]
-    return "\n".join(out) + "\n"
-
-
-def job_script(action, app):
-    return batch_script(action, [app])
+def helper_args(action, apps):
+    return [helper_path(), action] + [a["pkg"] for a in apps]
 
 
 def split_log(log):
@@ -1433,9 +1318,6 @@ class MainWindow(QMainWindow):
             return
         self.current = self.queue.pop(0)
         job = self.current
-        fd, self.script = tempfile.mkstemp(prefix="mitsuke_", suffix=".sh")
-        with os.fdopen(fd, "w") as f:
-            f.write(batch_script(job["action"], job["apps"]))
         self.log_text = ""
         self.refresh_all()
         if job["action"] == "update":
@@ -1452,7 +1334,7 @@ class MainWindow(QMainWindow):
         self.proc.setProcessChannelMode(QProcess.MergedChannels)
         self.proc.readyReadStandardOutput.connect(self.on_output)
         self.proc.finished.connect(self.on_finished)
-        self.proc.start("pkexec", ["/bin/bash", self.script])
+        self.proc.start("pkexec", helper_args(job["action"], job["apps"]))
 
     def on_output(self):
         self.log_text += bytes(self.proc.readAllStandardOutput()).decode(
@@ -1467,10 +1349,6 @@ class MainWindow(QMainWindow):
 
     def on_finished(self, code, _status):
         self.on_output()
-        try:
-            os.remove(self.script)
-        except Exception:
-            pass
         job, self.current = self.current, None
         log = self.log_text
         parts = split_log(log)
@@ -1485,7 +1363,7 @@ class MainWindow(QMainWindow):
                 self.footer.setText(f"更新できませんでした。{what}")
                 QMessageBox.information(self, APP_NAME, f"{what}\n{todo}")
             else:
-                ng = [label for key, label, _l in UPDATE_PARTS
+                ng = [label for key, label in UPDATE_PARTS
                       if results.get(key) is False]
                 if not ng:
                     self.footer.setText("🎉 パソコンのソフトを全部新しくしました。")
@@ -1494,7 +1372,7 @@ class MainWindow(QMainWindow):
                         "使っているソフトは、一度閉じて開き直すと新しい版になります。")
                 else:
                     what, todo = explain_error(
-                        "".join(parts.get(k, "") for k, _lb, _l in UPDATE_PARTS
+                        "".join(parts.get(k, "") for k, _lb in UPDATE_PARTS
                                 if results.get(k) is False), code)
                     self.footer.setText("一部のソフトを更新できませんでした。")
                     QMessageBox.warning(

@@ -1,0 +1,240 @@
+#!/usr/bin/python3 -I
+# -*- coding: utf-8 -*-
+"""みつけ窓のお手伝い役（管理者の権限で動く部分）
+
+  pkexec /usr/lib/mitsuke-mado/mitsuke-helper install <名前> [<名前> ...]
+  pkexec /usr/lib/mitsuke-mado/mitsuke-helper remove  <名前> [<名前> ...]
+  pkexec /usr/lib/mitsuke-mado/mitsuke-helper update
+
+安全のための決まりごと
+  - 入れたり消したりできるのは、このファイルと同じ場所にある catalog.json
+    （管理者しか書き換えられない）に載っているソフトだけ。
+  - 受け取るのはソフトの名前（pkg）だけ。入れ方・入手先はすべて catalog.json から決める。
+  - コマンドはシェルを通さずに、決まった形で実行する。
+  - GitHub から取ってきた DEB は、中のパッケージ名が一覧と同じか確かめてから入れる。
+
+みつけ窓の画面へは、次の印を出して結果を伝える。
+  ##BEGIN 名前 / ##APP 名前 ok|ng / ##RESULT ok|ng
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+CATALOG = os.path.join(HERE, "catalog.json")
+FLATHUB = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+SAFE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+REPO = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
+ENV = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+       "DEBIAN_FRONTEND": "noninteractive", "LANG": "C.UTF-8"}
+UA = {"User-Agent": "mitsuke-mado-helper"}
+
+
+class StepError(Exception):
+    pass
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def run(argv, check=True, stdin=None):
+    """シェルを通さずに実行する。"""
+    say("$ " + " ".join(argv))
+    r = subprocess.run(argv, env=ENV, input=stdin,
+                       stdout=sys.stdout, stderr=subprocess.STDOUT,
+                       text=True if stdin is not None else None)
+    if check and r.returncode != 0:
+        raise StepError(f"{argv[0]} が失敗しました（{r.returncode}）")
+    return r.returncode
+
+
+APT_DONE = False
+
+
+def apt_update():
+    global APT_DONE
+    if not APT_DONE:
+        run(["apt-get", "update"], check=False)
+        APT_DONE = True
+
+
+# ------------------------------------------------ GitHub のリリースから DEB を取る
+def http_get(url, timeout=60):
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read(), r.geturl()
+
+
+def github_deb_urls(repo, pkg):
+    pat = re.compile(re.escape(pkg) + r"_[^/]*_(all|amd64)\.deb$")
+    try:
+        data, _ = http_get(f"https://api.github.com/repos/{repo}/releases/latest", 30)
+        rel = json.loads(data)
+        return [a["browser_download_url"] for a in rel.get("assets", [])
+                if pat.match(a.get("name", ""))]
+    except urllib.error.HTTPError as e:
+        if e.code not in (403, 429):
+            raise
+    # API の回数制限にかかったとき: 最新版のページからタグ名を調べて推測する
+    _, final = http_get(f"https://github.com/{repo}/releases/latest", 30)
+    tag = final.rstrip("/").rsplit("/", 1)[1]
+    if tag == "releases":
+        return []
+    ver = tag[1:] if tag[:1] in "vV" else tag
+    base = f"https://github.com/{repo}/releases/download/{tag}/"
+    return [base + f"{pkg}_{ver}_{arch}.deb" for arch in ("all", "amd64")]
+
+
+def install_github(app):
+    repo, pkg = app["repo"], app["pkg"]
+    if not REPO.match(repo):
+        raise StepError("リポジトリの名前がおかしいです")
+    try:
+        urls = github_deb_urls(repo, pkg)
+    except urllib.error.HTTPError as e:
+        say(f"##NODEB {e}")
+        raise StepError("DEB が見つかりません")
+    except urllib.error.URLError as e:
+        say(f"Could not resolve: {e}")
+        raise StepError("つながりません")
+    d = tempfile.mkdtemp(prefix="mitsuke-")
+    try:
+        os.chmod(d, 0o755)
+        for url in urls:
+            name = url.rsplit("/", 1)[1]
+            if not url.startswith("https://") or not SAFE.match(name):
+                continue
+            say("download: " + url)
+            try:
+                data, _ = http_get(url, 300)
+            except urllib.error.HTTPError:
+                continue
+            path = os.path.join(d, name)
+            with open(path, "wb") as f:
+                f.write(data)
+            os.chmod(path, 0o644)
+            # 中のパッケージ名が一覧と同じか確かめる
+            real = subprocess.run(["dpkg-deb", "-f", path, "Package"], env=ENV,
+                                  capture_output=True, text=True).stdout.strip()
+            if real != pkg:
+                say(f"中のパッケージ名が違います: {real!r}（一覧では {pkg!r}）")
+                raise StepError("パッケージ名が違います")
+            apt_update()
+            run(["apt-get", "install", "-y", path])
+            return
+        say("##NODEB")
+        raise StepError("DEB が見つかりません")
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+# ------------------------------------------------------------- 1本ずつの作業
+def install(app):
+    kind, pkg = app["kind"], app["pkg"]
+    if kind == "apt":
+        if pkg == "ubuntu-restricted-extras":
+            run(["debconf-set-selections"], check=False,
+                stdin="ttf-mscorefonts-installer "
+                      "msttcorefonts/accepted-mscorefonts-eula select true\n")
+        apt_update()
+        run(["apt-get", "install", "-y", pkg] + list(app.get("extra", [])))
+    elif kind == "github":
+        install_github(app)
+    elif kind == "snap":
+        run(["snap", "install", pkg] + (["--classic"] if app.get("classic") else []))
+    elif kind == "flatpak":
+        if not shutil.which("flatpak", path=ENV["PATH"]):
+            apt_update()
+            run(["apt-get", "install", "-y", "flatpak"])
+        run(["flatpak", "remote-add", "--if-not-exists", "flathub", FLATHUB])
+        run(["flatpak", "install", "-y", "--noninteractive", "flathub", pkg])
+    else:
+        raise StepError("知らない種類です")
+
+
+def remove(app):
+    kind, pkg = app["kind"], app["pkg"]
+    if kind in ("apt", "github"):
+        run(["apt-get", "remove", "-y", pkg])
+    elif kind == "snap":
+        run(["snap", "remove", pkg])
+    elif kind == "flatpak":
+        if run(["flatpak", "uninstall", "-y", "--noninteractive", pkg],
+               check=False) != 0:
+            run(["flatpak", "uninstall", "-y", "--noninteractive", "--user", pkg])
+    else:
+        raise StepError("知らない種類です")
+
+
+def update_part(key):
+    if key == "apt":
+        run(["apt-get", "update"])
+        run(["apt-get", "-y", "upgrade"])
+    elif key == "snap":
+        if shutil.which("snap", path=ENV["PATH"]):
+            run(["snap", "refresh"])
+    elif key == "flatpak":
+        if shutil.which("flatpak", path=ENV["PATH"]):
+            run(["flatpak", "update", "-y", "--noninteractive"])
+
+
+def step(key, func, *args):
+    say(f"##BEGIN {key}")
+    try:
+        func(*args)
+        say(f"##APP {key} ok")
+        return True
+    except StepError as e:
+        say(str(e))
+    except Exception as e:      # 思わぬ失敗でも、ほかのソフトは続ける
+        say(f"エラー: {e}")
+    say(f"##APP {key} ng")
+    return False
+
+
+def main(argv):
+    if len(argv) < 1 or argv[0] not in ("install", "remove", "update"):
+        say("使い方: mitsuke-helper install|remove|update [名前 ...]")
+        return 2
+    action, names = argv[0], argv[1:]
+    if os.geteuid() != 0:
+        if os.environ.get("MITSUKE_HELPER_TEST") != "1":
+            say("管理者の権限で動かしてください（pkexec）")
+            return 2
+        ENV["PATH"] = os.environ["PATH"]    # 試験用（管理者でないときだけ）
+    with open(CATALOG, encoding="utf-8") as f:
+        apps = {a["pkg"]: a for a in json.load(f)["apps"]}
+
+    if action == "update":
+        if names:
+            say("update には名前を付けません")
+            return 2
+        ok = all([step(k, update_part, k) for k in ("apt", "snap", "flatpak")])
+    else:
+        if not names:
+            say("名前がありません")
+            return 2
+        bad = [n for n in names if not SAFE.match(n) or n not in apps]
+        if bad:
+            say("一覧にないソフトは扱えません: " + " ".join(bad))
+            say("##RESULT ng")
+            return 2
+        seen, ok = set(), True
+        for n in names:
+            if n in seen:
+                continue
+            seen.add(n)
+            ok &= step(n, install if action == "install" else remove, apps[n])
+    say("##RESULT " + ("ok" if ok else "ng"))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
